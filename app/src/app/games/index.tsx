@@ -21,7 +21,7 @@ const HOT = GAMES.filter((g) => g.badge === 'Hot' && !isQuiz(g));
 const SHELF = 10;
 /** A shelf's games: the ones not already in the Hot carousel first, and one per game type before any repeats, so a
  *  row never shows the same art twice in a row. */
-const shelves = [...CATEGORIES, { key: 'quiz' as const, label: 'Quiz' }];
+const shelves = [...CATEGORIES, { key: 'quiz' as const, label: 'Quiz' }].filter((c) => GAMES.some((g) => (isQuiz(g) ? 'quiz' : g.cat) === c.key));
 const shelfKey = (g: GameDef) => isQuiz(g) ? 'quiz' : g.cat;
 function shelfOf(cat: Category | 'quiz'): GameDef[] {
   const games = GAMES.filter((g) => shelfKey(g) === cat).sort((a, b) => Number(a.badge === 'Hot') - Number(b.badge === 'Hot'));

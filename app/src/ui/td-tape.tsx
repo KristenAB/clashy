@@ -17,7 +17,7 @@ export function TdTape() {
   const age = newest ? Math.max(0, (Date.now() - newest) / 1000) : null;
   return (
     <Card style={{ marginTop: 14, gap: 10 }}>
-      <Row style={{ justifyContent: 'space-between' }}>
+      <Row style={{ justifyContent: 'space-between', flexWrap: 'wrap', rowGap: 2, columnGap: 12 }}>
         <Row style={{ gap: 8 }}>
           <LiveDot color={live.length ? C.up : C.down} />
           <Txt v="label">{live.length ? `${live.length} ${live.length === 1 ? "market" : "markets"} live on Twelve Data` : 'Waiting for Twelve Data prices'}</Txt>

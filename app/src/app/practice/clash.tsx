@@ -17,6 +17,7 @@ import { usePractice } from '@/chain/practice';
 import { useProfiles, type Profile } from '@/chain/social';
 import { errText } from '@/chain/useChain';
 import { useWallet } from '@/chain/walletCore';
+import { feed as gameFeed, useFeed } from '@/games/feed';
 import { TourChip, TourScroll, TourTarget, useScreenTour, useTourScroll } from '@/tour';
 import { CoinToken, LiveBoard, coinName } from '@/ui/clash';
 import { ProfileAvatar } from '@/ui/feed';
@@ -80,16 +81,24 @@ export default function PracticeClash() {
   useEffect(() => { const r = refFromUrl(); if (r && !inviteSeen) { inviteSeen = true; void track('invite_open', { once: true, ref: r }); } }, []);
   useEffect(() => { if (live) setCoin(live.coin); }, [live?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // the coin is rolled for both sides before each round, like a real clash: a short spin, then it lands
+  useFeed(); // keeps the Twelve Data feed polling so the roll can see which coins are live
   const [spin, setSpin] = useState<number | null>(null);
   useEffect(() => {
     if (live || result || !pr.ready) return;
-    const final = firstCoin.current ?? PRACTICE_COINS[Math.floor(Math.random() * PRACTICE_COINS.length)]!;
+    const linked = firstCoin.current;
     firstCoin.current = null;
     let n = 0;
     setSpin(0);
     const h = setInterval(() => {
       n++;
-      if (n >= 10) { clearInterval(h); setSpin(null); setCoin(final); Haptics.selectionAsync(); return; }
+      if (n >= 10) {
+        clearInterval(h); setSpin(null);
+        // Twelve Data edition: land only on a coin Twelve Data is pricing right now (all three, on a full key)
+        const liveNow = PRACTICE_COINS.filter((c) => gameFeed.fresh(c));
+        const from = liveNow.length ? liveNow : PRACTICE_COINS;
+        setCoin(linked && (!liveNow.length || liveNow.includes(linked)) ? linked : from[Math.floor(Math.random() * from.length)]!);
+        Haptics.selectionAsync(); return;
+      }
       setSpin(n % PRACTICE_COINS.length);
     }, 90);
     return () => clearInterval(h);
