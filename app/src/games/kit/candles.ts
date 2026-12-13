@@ -1,20 +1,16 @@
-// Real past candles for the replay games (Nov 21): the last few hours of 1-minute or 5-minute candles of a market, so
-// an instant game can show a stretch of real history and ask what came next. Phoenix's mark-price candles first (its
-// trade candles sit flat on thin markets), Pacifica's for the markets only Pacifica lists. Nothing is made up: a
-// market whose candles don't load is skipped, and the game says so.
+// Real past candles for the replay games: the last few hours of 1-minute or 5-minute candles of a market, so an instant
+// game can show a stretch of real history and ask what came next. Twelve Data edition: Twelve Data's own closed candles
+// (final: true) from the Clashy Live server, the same candles its chart and agent API serve. Nothing is made up: a market
+// whose candles don't load is skipped, and the game says so.
 import { useEffect, useState } from 'react';
-import { mktGet } from '@/chain/venues';
-import { PAC_ALIAS } from '../feed';
+import { tdCandles } from '@/data/twelvedata';
 import { sample } from '../odds';
 
 export type GCandle = { t: number; o: number; h: number; l: number; c: number };
 export type CandleTf = '1m' | '5m';
 const TF_MS: Record<CandleTf, number> = { '1m': 60_000, '5m': 300_000 };
-const PAC_NAME: Record<string, string> = Object.fromEntries(Object.entries(PAC_ALIAS).map(([pac, ours]) => [ours, pac]));
 const ok = (k: GCandle) => [k.o, k.h, k.l, k.c].every((v) => Number.isFinite(v) && v > 0);
 
-type PhxCandle = { time: number; open: number; high: number; low: number; close: number; markOpen?: number; markHigh?: number; markLow?: number; markClose?: number };
-type PacCandle = { t: number; o: string; h: string; l: string; c: string };
 
 const cache = new Map<string, { at: number; p: Promise<GCandle[]> }>();
 /** The last `n` closed candles of `sym`, oldest first. Throws a readable error when neither venue sends them. */
@@ -23,16 +19,9 @@ export function loadGameCandles(sym: string, tf: CandleTf, n = 120): Promise<GCa
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.p;
   const p = (async () => {
-    let out: GCandle[] = [];
-    try {
-      const r = await mktGet<PhxCandle[]>(`/phoenix/v1/candles/${encodeURIComponent(sym)}?timeframe=${tf}&limit=${n + 1}`, 'Phoenix candles');
-      out = (Array.isArray(r) ? r : []).map((k) => ({ t: k.time, o: k.markOpen ?? k.open, h: k.markHigh ?? k.high, l: k.markLow ?? k.low, c: k.markClose ?? k.close })).filter(ok);
-    } catch { /* Pacifica next */ }
-    if (out.length < Math.min(n, 30)) {
-      const start = Math.floor((Date.now() - (n + 1) * TF_MS[tf]) / 60_000) * 60_000;
-      const r = await mktGet<{ data?: PacCandle[] }>(`/pacifica/api/v1/kline?symbol=${encodeURIComponent(PAC_NAME[sym] ?? sym)}&interval=${tf}&start_time=${start}`, 'Pacifica candles');
-      out = (r.data ?? []).map((k) => ({ t: k.t, o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c) })).filter(ok);
-    }
+    const rows = await tdCandles(sym, { interval: tf === '1m' ? '1min' : '5min', limit: n + 1 });
+    // Only Twelve Data's own closed candles: a bar still built from live ticks is never shown as history.
+    const out: GCandle[] = rows.filter((k) => k.final).map((k) => ({ t: k.t * 1000, o: k.open, h: k.high, l: k.low, c: k.close })).filter(ok);
     out.sort((a, b) => a.t - b.t);
     // the last candle is still open: drop it, so every candle shown is final
     const closed = out.filter((k) => k.t + TF_MS[tf] <= Date.now());

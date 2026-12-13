@@ -13,6 +13,7 @@ import { CATEGORIES, isQuiz, type Category, type GameDef } from '@/games/types';
 import { TourScroll, TourTarget, useScreenTour, useTourScroll } from '@/tour';
 import { BackBtn, Row, SearchBar, Txt } from '@/ui/kit';
 import { C, FONT, S } from '@/ui/tokens';
+import { TdTape } from '@/ui/td-tape';
 
 const back = () => (router.canGoBack() ? router.back() : router.replace('/arena' as Href));
 const HOT = GAMES.filter((g) => g.badge === 'Hot' && !isQuiz(g));
@@ -79,6 +80,7 @@ export default function Games() {
             </TourTarget>
           </Row>
           <Text style={{ ...FONT.displayB, fontSize: 40, letterSpacing: -1.4, color: C.ink, marginTop: 14, lineHeight: 46 }}>Games</Text>
+          <TdTape />
         </View>
 
         {/* hot right now */}

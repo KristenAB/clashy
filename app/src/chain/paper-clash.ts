@@ -5,8 +5,7 @@
 //
 // Clashy Bot is a bot and is always shown as one. It takes the other side of every call (./clash-rules.ts).
 import { useEffect, useState } from 'react';
-import { COIN_SYMBOLS, P, er, base } from './client';
-import { reader } from './reads';
+import { tdPrices } from '@/data/twelvedata';
 
 export const BOT_NAME = 'Clashy Bot';
 export const PRACTICE_COINS = ['SOL', 'BTC', 'ETH'] as const;
@@ -22,15 +21,13 @@ import type { Call } from './clash-rules';
 export type { Call, PaperClash } from './clash-rules';
 export { CASH_OUT_CUT, CASH_OUT_FROM, CASH_OUT_UNTIL, botCall, canCashOut, cashOut, cashOutIsMaxLoss, fairValue, knockout, koPrice, settle, sideReturns, sigmaPerSec } from './clash-rules';
 
-/* ---------- the live price: the rollup feed, as the real clash reads it ---------- */
+/* ---------- the live price: Twelve Data, through the Clashy Live server (Twelve Data edition) ---------- */
 export type FeedPrice = { price: number; at: number };
 export async function readFeedPrice(coin: PracticeCoin): Promise<FeedPrice | null> {
-  const i = COIN_SYMBOLS.indexOf(coin);
-  const info = (await er.getAccountInfo(P.feed(i)).catch(() => null)) ?? (await base.getAccountInfo(P.feed(i)).catch(() => null));
-  if (!info) return null;
-  const f = reader.coder.accounts.decode('priceFeed', info.data) as { price: { toString(): string }; updatedAt: { toNumber(): number } };
-  const price = Number(f.price.toString()) / 1e6;
-  return price > 0 ? { price, at: f.updatedAt.toNumber() } : null;
+  const rows = await tdPrices();
+  const q = rows[coin];
+  if (!q || q.price == null || q.at == null || q.market_open === false) return null;
+  return { price: q.price, at: Math.floor(q.at / 1000) };
 }
 export const feedFresh = (f?: FeedPrice | null) => !!f && Date.now() / 1000 - f.at <= FEED_FRESH_S;
 
@@ -46,10 +43,10 @@ export function useFeedPrice(coin: PracticeCoin) {
       try {
         const f = await readFeedPrice(coin);
         if (!alive) return;
-        if (!f) { setError(`No ${coin} price feed on this network yet.`); return; }
+        if (!f) { setError(`Twelve Data has no live ${coin} price right now.`); return; }
         setLast(f); setError(undefined);
         setSeen((s) => (s.length && s[s.length - 1].t === f.at ? s : [...s, { t: f.at, p: f.price }].slice(-600)));
-      } catch (e) { if (alive) setError(`Can't read the ${coin} price feed: ${(e as Error).message}`); }
+      } catch (e) { if (alive) setError(`Can't read the ${coin} price from Twelve Data: ${(e as Error).message}`); }
     };
     run();
     const h = setInterval(run, 1000);

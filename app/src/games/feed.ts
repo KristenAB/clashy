@@ -1,20 +1,18 @@
-// Live prices for the games (Nov 20). One poll reads every market Phoenix lists (crypto, memecoins, US stocks, gold,
-// oil, FX: about 110 perps) plus Pacifica's for the few Phoenix doesn't have, through the Clashy relay's 1.5 s cache.
-// Every game screen shares that one stream, and each market keeps the last 20 minutes of ticks so a chart starts full.
+// Live prices for the games. Twelve Data edition (Dec 13, 2026): one read a second of every market the Clashy Live server
+// tracks (crypto, FX, gold, US stocks) from Twelve Data, through that server, which holds the key. Every game screen
+// shares that one stream, and each market keeps the last 20 minutes of ticks so a chart starts full.
 //
-// Prices are the venues' real mark prices. Nothing here fills in a price it didn't receive: a market that stops
-// answering goes stale, and the games refuse to start or settle on a stale price.
+// Prices are Twelve Data's real prices. Nothing here fills in a price it didn't receive: a market that stops answering
+// or is closed goes stale, and the games refuse to start or settle on a stale price.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { loadPacifica, loadPhoenix, pacificaQuotes, phoenixQuotes, type VenueMarket } from '@/chain/venues';
+import { TD_SYMBOL, tdPrices } from '@/data/twelvedata';
 
 export type Tick = { t: number; p: number };
 export type Mark = { p: number; t: number; ch24?: number };
 
-/** Pacifica's names for what Phoenix calls something else. */
-export const PAC_ALIAS: Record<string, string> = { XAU: 'GOLD', XAG: 'SILVER', CL: 'WTIOIL', SP500: 'SPY', SKHYNIX: 'SKHY' };
-const POLL_MS = 1500;
-/** A price older than this can't start or settle a round. */
-export const STALE_MS = 8000;
+const POLL_MS = 1000;
+/** A price older than this can't start or settle a round (REST polling on a small key refreshes each market every few s). */
+export const STALE_MS = 15_000;
 const KEEP_MS = 20 * 60_000;
 
 const marks = new Map<string, Mark>();
@@ -36,21 +34,16 @@ function push(sym: string, p: number, t: number, ch24?: number) {
 }
 
 async function poll() {
-  const t = Date.now();
-  const [phx, pac] = await Promise.all([phoenixQuotes().catch((e: Error) => e), pacificaQuotes().catch((e: Error) => e)]);
-  const errs: string[] = [];
-  if (phx instanceof Error) errs.push(phx.message);
-  else for (const [sym, q] of Object.entries(phx)) push(sym, q.mark, t);
-  if (pac instanceof Error) errs.push(pac.message);
-  else for (const [raw, q] of Object.entries(pac)) {
-    const sym = PAC_ALIAS[raw] ?? raw;
-    if (sym === 'SOL-USDC') continue;
-    // Phoenix's mark leads where both list it; Pacifica adds its 24 h change, and the markets Phoenix doesn't have
-    const onPhx = !(phx instanceof Error) && phx[sym];
-    if (onPhx) { const m = marks.get(sym); if (m && q.change24h !== undefined) marks.set(sym, { ...m, ch24: q.change24h }); }
-    else push(sym, q.mark, t, q.change24h);
+  const rows = await tdPrices().catch((e: Error) => e);
+  if (rows instanceof Error) { error = rows.message; emit(); return; }
+  let any = false;
+  for (const [sym, q] of Object.entries(rows)) {
+    // A closed market keeps answering with its last trade; it must not look live.
+    if (q.price == null || q.at == null || q.market_open === false) { marks.delete(sym); continue; }
+    any = true;
+    push(sym, q.price, q.at, q.change_pct ?? undefined);
   }
-  error = errs.length === 2 ? errs[0] : undefined;
+  error = any ? undefined : 'Twelve Data has no open market priced right now.';
   emit();
 }
 
@@ -98,28 +91,24 @@ export type Feed = typeof feed & { v?: number };
 
 /* ---------- names and logos ---------- */
 export type Info = { sym: string; name: string; icon?: string; assetClass?: string; maxLev: number };
+const CG = 'https://assets.coingecko.com/coins/images';
+const ICON: Record<string, string> = {
+  BTC: `${CG}/1/large/bitcoin.png`, ETH: `${CG}/279/large/ethereum.png`, SOL: `${CG}/4128/large/solana.png`,
+  DOGE: `${CG}/5/large/dogecoin.png`, XRP: `${CG}/44/large/xrp-symbol-white-128.png`, ADA: `${CG}/975/large/cardano.png`,
+  AVAX: `${CG}/12559/large/Avalanche_Circle_RedWhite_Trans.png`, LTC: `${CG}/2/large/litecoin.png`, BNB: `${CG}/825/large/bnb-icon2_2x.png`,
+  LINK: `${CG}/877/large/chainlink-new-logo.png`,
+};
+const CLASS: Record<string, string> = { EURUSD: 'fx', GBPUSD: 'fx', USDJPY: 'fx', GOLD: 'commodity', AAPL: 'stock', NVDA: 'stock', TSLA: 'stock', MSFT: 'stock', AMZN: 'stock', SPY: 'index', QQQ: 'index' };
 let infoP: Promise<Map<string, Info>> | null = null;
-let infoAt = 0;
 function loadInfo() {
-  if (infoP && Date.now() - infoAt < 10 * 60_000) return infoP;
-  infoAt = Date.now();
-  infoP = Promise.all([loadPhoenix().catch(() => [] as VenueMarket[]), loadPacifica().catch(() => [] as VenueMarket[])]).then(([phx, pac]) => {
-    const m = new Map<string, Info>();
-    for (const v of phx) m.set(v.sym, { sym: v.sym, name: v.name, icon: v.icon, assetClass: v.assetClass, maxLev: v.maxLev });
-    for (const v of pac) {
-      const sym = PAC_ALIAS[v.sym] ?? v.sym;
-      if (!m.has(sym)) m.set(sym, { sym, name: v.name, maxLev: v.maxLev });
-    }
-    if (!m.size) { infoP = null; throw new Error("Can't load the market list from Phoenix or Pacifica right now."); }
-    return m;
-  });
+  infoP ??= Promise.resolve(new Map(Object.keys(TD_SYMBOL).map((sym) => [sym, { sym, name: NICE[sym] ?? sym, icon: ICON[sym], assetClass: CLASS[sym] ?? 'crypto', maxLev: CLASS[sym] ? 20 : 50 }])));
   return infoP;
 }
 
 const NICE: Record<string, string> = {
   kBONK: 'Bonk', kPEPE: 'Pepe', kSHIB: 'Shiba Inu', FARTCOIN: 'Fartcoin', PUMP: 'Pump', WIF: 'dogwifhat', PENGU: 'Pudgy Penguins',
   TRUMP: 'Official Trump', PIPPIN: 'Pippin', USELESS: 'Useless', ANSEM: 'Ansem', SOL: 'Solana', BTC: 'Bitcoin', ETH: 'Ethereum',
-  GOLD: 'Gold', SILVER: 'Silver', WTIOIL: 'Crude oil', SPY: 'S&P 500', QQQ: 'Nasdaq 100', EURUSD: 'Euro / dollar', GBPUSD: 'Pound / dollar', USDJPY: 'Dollar / yen',
+  GOLD: 'Gold', SILVER: 'Silver', DOGE: 'Dogecoin', XRP: 'XRP', ADA: 'Cardano', AVAX: 'Avalanche', LTC: 'Litecoin', BNB: 'BNB', LINK: 'Chainlink', AAPL: 'Apple', NVDA: 'NVIDIA', TSLA: 'Tesla', MSFT: 'Microsoft', AMZN: 'Amazon', WTIOIL: 'Crude oil', SPY: 'S&P 500', QQQ: 'Nasdaq 100', EURUSD: 'Euro / dollar', GBPUSD: 'Pound / dollar', USDJPY: 'Dollar / yen',
 };
 /** The display name and logo of each symbol (Phoenix's metadata), loaded once and shared. */
 export function useInfo(): { info: Map<string, Info> | null; error?: string } {

@@ -3,7 +3,8 @@
 // "How to play" is written from those settings by `rules()`, so it always matches what the game really does.
 // Leverage here is game leverage on practice money, sized to each market's volatility so a round can bust or pay in
 // seconds (a real 100× position on BTC barely moves in a minute); the real-money Perps clash stays at real venue caps.
-import type { PoolKey } from './pools';
+import { poolOf, type PoolKey } from './pools';
+import { TD_SYMBOL } from '@/data/twelvedata';
 import type { Category, EngineId, GameDef } from './types';
 
 const T = {
@@ -319,5 +320,14 @@ const SPECS: Spec[] = [
   ['whos-that-alt', "Who's That Alt", 'Forty alts. Name this one.', 'whochart', 'crypto', 'alts', 0, T.rose, { tf: '5m', choices: 4, candles: 48, step: 2.5 }, { badge: 'New' }],
 ];
 
-export const GAMES: GameDef[] = SPECS.map(make);
+/** Twelve Data edition: a game plays only if Twelve Data prices enough of its markets. Meme games (DexScreener market caps,
+ *  pool depth, holder counts) and sixteen-market Mines have no Twelve Data source, so they are left out, never faked. */
+const NEEDS: Partial<Record<EngineId, number>> = { mines: 16, podium: 3, race: 3, picks: 3, draft: 4, elim: 4, bracket: 4, royale: 3, leader: 3, bingo: 6, compare: 2, sync: 2 };
+const inEdition = (g: GameDef) => {
+  if (g.cat === 'memes' || g.engine === 'capguess') return false;
+  if (['mcap', 'liquidity', 'holders'].includes((g.p as { metric?: string }).metric ?? '')) return false;
+  const markets = poolOf(g.pool as PoolKey | readonly string[]).filter((s) => s in TD_SYMBOL);
+  return markets.length >= (NEEDS[g.engine] ?? 1);
+};
+export const GAMES: GameDef[] = SPECS.map(make).filter(inEdition);
 export const gameById = (id: string) => GAMES.find((x) => x.id === id);
